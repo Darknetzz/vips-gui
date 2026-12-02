@@ -65,7 +65,11 @@ sure it is not.
     dither, effort), bit depth.
   - WebP: quality, lossless, near-lossless, effort, alpha quality, smart
     subsampling, minimum-size search, presets.
-  - AVIF: quality, lossless, effort, bit depth, chroma subsampling.
+  - AVIF: quality, lossless, effort, bit depth, chroma subsampling. A fully
+    opaque alpha band in the source is dropped (losslessly), since Windows
+    Explorer draws AVIF thumbnails with an alpha plane green and magenta. Real
+    transparency is kept. Lossless AVIF is stored as RGB, which Explorer
+    thumbnails also get wrong.
 - **Resizing.** Fit inside a bounding box, with an option never to enlarge.
   Uses libvips `thumbnail`, which shrinks on load so large sources stay cheap.
 - **Accurate size prediction.** The preview encodes the image at full

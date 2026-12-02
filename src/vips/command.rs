@@ -8,6 +8,10 @@
 //! - No resize: `vips copy IN OUT[opts]`
 //! - Resize:    `vips thumbnail IN OUT[opts] WIDTH --height H --size down`
 //!
+//! AVIF output from a source with a fully opaque alpha band swaps `copy` for
+//! `extract_band IN OUT[opts] 0 --n BANDS` (after `thumbnail` into a temporary
+//! `.v` file when resizing); see [`build_steps`].
+//!
 //! `thumbnail` is used rather than `resize` because it shrinks on load, so a
 //! 60 megapixel source never gets fully decoded just to produce a small
 //! thumbnail.
@@ -68,32 +72,124 @@ pub fn build(
 ) -> VipsArgs {
     let target = target_with_options(settings, output, version);
 
-    let mut args: Vec<OsString> = Vec::with_capacity(8);
-
     if settings.resize.enabled {
-        args.push("thumbnail".into());
-        args.push(input.into());
-        args.push(target);
-        // `thumbnail` takes width as a positional argument and height as an
-        // option; together they define a bounding box.
-        args.push(settings.resize.max_width.to_string().into());
-        args.push("--height".into());
-        args.push(settings.resize.max_height.to_string().into());
-        args.push("--size".into());
-        args.push(if settings.resize.never_upscale {
-            "down".into()
-        } else {
-            "both".into()
-        });
+        thumbnail_args(settings, input, target)
     } else {
         // `copy` is a straight pass-through; all the work happens in the
         // saver selected by the output extension.
-        args.push("copy".into());
-        args.push(input.into());
-        args.push(target);
+        VipsArgs(vec!["copy".into(), input.into(), target])
+    }
+}
+
+/// Like [`build`], but drops a fully opaque alpha band on the way.
+///
+/// `colour_bands` comes from [`opaque_alpha_colour_bands`]; `None` gives the
+/// plain [`build`] command. With resize on, `thumbnail` cannot drop a band,
+/// so it writes to `intermediate` (a `.v` file the caller removes) and a
+/// second `extract_band` step writes the real output.
+pub fn build_steps(
+    settings: &ConversionSettings,
+    input: &Path,
+    output: &Path,
+    version: VipsVersion,
+    colour_bands: Option<u32>,
+    intermediate: &Path,
+) -> Vec<VipsArgs> {
+    let Some(bands) = colour_bands else {
+        return vec![build(settings, input, output, version)];
+    };
+
+    let target = target_with_options(settings, output, version);
+    let extract = |from: &Path, to: OsString| {
+        VipsArgs(vec![
+            "extract_band".into(),
+            from.into(),
+            to,
+            "0".into(),
+            "--n".into(),
+            bands.to_string().into(),
+        ])
+    };
+
+    if settings.resize.enabled {
+        vec![
+            thumbnail_args(settings, input, intermediate.into()),
+            extract(intermediate, target),
+        ]
+    } else {
+        vec![extract(input, target)]
+    }
+}
+
+/// `thumbnail` with the resize bounding box.
+fn thumbnail_args(settings: &ConversionSettings, input: &Path, target: OsString) -> VipsArgs {
+    // `thumbnail` takes width as a positional argument and height as an
+    // option; together they define a bounding box.
+    VipsArgs(vec![
+        "thumbnail".into(),
+        input.into(),
+        target,
+        settings.resize.max_width.to_string().into(),
+        "--height".into(),
+        settings.resize.max_height.to_string().into(),
+        "--size".into(),
+        if settings.resize.never_upscale {
+            "down".into()
+        } else {
+            "both".into()
+        },
+    ])
+}
+
+/// Whether to check the input for an opaque alpha band before converting.
+///
+/// Only AVIF: an alpha plane there is stored as a separate auxiliary image,
+/// which some decoders render badly (Windows Explorer draws the thumbnail
+/// green and magenta). Opaque alpha carries no information, so dropping it
+/// is lossless. Other formats keep the image's bands as they are.
+pub fn wants_alpha_probe(settings: &ConversionSettings) -> bool {
+    settings.format == OutputFormat::Avif
+}
+
+/// `vips stats IN .csv`: per-band statistics on stdout.
+pub fn stats_args(input: &Path) -> VipsArgs {
+    VipsArgs(vec!["stats".into(), input.into(), ".csv".into()])
+}
+
+/// From `vips stats` CSV output, the number of colour bands to keep if the
+/// image has an alpha band that is fully opaque, else `None`.
+///
+/// The stats matrix has one row for all bands, then one row per band, with
+/// min in column 0 and max in column 1. Alpha is assumed for 2 bands (grey +
+/// alpha) and 4 bands (sRGB + alpha); CMYK is also 4 bands, but a K channel
+/// that is 255 everywhere is a solid black image, so the risk is negligible.
+/// Opaque means 255 for 8-bit data or 65535 for 16-bit; an image whose values
+/// all stay at or below 255 is treated as 8-bit.
+pub fn opaque_alpha_colour_bands(stats_csv: &str) -> Option<u32> {
+    let rows: Vec<Vec<f64>> = stats_csv
+        .lines()
+        .map(|l| {
+            l.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+                .filter_map(|v| v.parse().ok())
+                .collect::<Vec<f64>>()
+        })
+        .filter(|row| !row.is_empty())
+        .collect();
+
+    let bands = rows.len().checked_sub(1)?;
+    if bands != 2 && bands != 4 {
+        return None;
     }
 
-    VipsArgs(args)
+    let overall_max = *rows[0].get(1)?;
+    let alpha_min = *rows[bands].first()?;
+
+    let opaque = if overall_max <= 255.0 {
+        alpha_min == 255.0
+    } else {
+        alpha_min == 65535.0
+    };
+    opaque.then(|| bands as u32 - 1)
 }
 
 /// The output path with its `[key=value,...]` option suffix attached.
@@ -557,10 +653,7 @@ mod tests {
 
         assert_eq!(args[0], "thumbnail");
         // The option suffix belongs to the output argument, not the geometry.
-        assert_eq!(
-            args[2],
-            "out.avif[Q=50,effort=6,bitdepth=8,keep=none]"
-        );
+        assert_eq!(args[2], "out.avif[Q=50,effort=6,bitdepth=8,keep=none]");
         assert_eq!(args[3], "1920");
     }
 
@@ -621,5 +714,133 @@ mod tests {
 
         let shown = args.to_display_string();
         assert!(shown.contains('"'), "display form should quote: {shown}");
+    }
+
+    /// Real `vips stats` output for an sRGB PNG with an opaque alpha band.
+    const STATS_RGBA_OPAQUE: &str = "\
+0\t255\t1627882724\t318114748058\t91.2\t97.4\t1437\t1009\t447\t816
+0\t255\t193829255\t12864351537\t43.4\t31.5\t1437\t1009\t447\t816
+0\t225\t162077388\t8599444156\t36.3\t24.6\t1383\t1052\t437\t852
+0\t181\t134537361\t6604078765\t30.1\t23.8\t1109\t1008\t1716\t349
+255\t255\t1137438720\t290046873600\t255\t0\t0\t0\t0\t0
+";
+
+    #[test]
+    fn opaque_8_bit_alpha_is_dropped() {
+        assert_eq!(opaque_alpha_colour_bands(STATS_RGBA_OPAQUE), Some(3));
+    }
+
+    #[test]
+    fn translucent_alpha_is_kept() {
+        let stats = STATS_RGBA_OPAQUE.replace("255\t255\t1137438720", "254\t255\t1137438720");
+        assert_eq!(opaque_alpha_colour_bands(&stats), None);
+    }
+
+    #[test]
+    fn three_band_images_have_no_alpha_to_drop() {
+        let stats = "0\t255\n0\t255\n0\t255\n255\t255\n";
+        assert_eq!(opaque_alpha_colour_bands(stats), None);
+    }
+
+    #[test]
+    fn grey_alpha_keeps_one_band() {
+        assert_eq!(
+            opaque_alpha_colour_bands("0\t255\n0\t200\n255\t255\n"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn sixteen_bit_alpha_must_be_65535() {
+        let opaque = "0\t65535\n0\t65535\n0\t1\n0\t1\n65535\t65535\n";
+        let faint = "0\t65535\n0\t65535\n0\t1\n0\t1\n255\t255\n";
+        assert_eq!(opaque_alpha_colour_bands(opaque), Some(3));
+        assert_eq!(opaque_alpha_colour_bands(faint), None);
+    }
+
+    #[test]
+    fn garbage_stats_mean_keep_alpha() {
+        assert_eq!(opaque_alpha_colour_bands(""), None);
+        assert_eq!(opaque_alpha_colour_bands("vips: error\n"), None);
+    }
+
+    #[test]
+    fn only_avif_probes_for_alpha() {
+        let mut settings = ConversionSettings::default();
+        for format in OutputFormat::ALL {
+            settings.format = format;
+            assert_eq!(wants_alpha_probe(&settings), format == OutputFormat::Avif);
+        }
+    }
+
+    #[test]
+    fn steps_without_alpha_drop_match_build() {
+        let settings = ConversionSettings::default();
+        let (input, output) = paths();
+        let steps = build_steps(&settings, &input, &output, modern(), None, Path::new("t.v"));
+        assert_eq!(steps, vec![build(&settings, &input, &output, modern())]);
+    }
+
+    #[test]
+    fn alpha_drop_without_resize_is_one_extract_band() {
+        let mut settings = ConversionSettings::default();
+        settings.format = OutputFormat::Avif;
+        let input = PathBuf::from("in.png");
+        let output = PathBuf::from("out.avif");
+        let steps = build_steps(
+            &settings,
+            &input,
+            &output,
+            modern(),
+            Some(3),
+            Path::new("t.v"),
+        );
+        assert_eq!(steps.len(), 1);
+        assert_eq!(
+            steps[0].as_strings(),
+            [
+                "extract_band",
+                "in.png",
+                "out.avif[Q=50,effort=4,bitdepth=8]",
+                "0",
+                "--n",
+                "3"
+            ]
+        );
+    }
+
+    #[test]
+    fn alpha_drop_with_resize_goes_through_an_intermediate() {
+        let mut settings = ConversionSettings::default();
+        settings.format = OutputFormat::Avif;
+        settings.resize.enabled = true;
+        settings.resize.max_width = 800;
+        settings.resize.max_height = 600;
+        let input = PathBuf::from("in.png");
+        let output = PathBuf::from("out.avif");
+        let steps = build_steps(
+            &settings,
+            &input,
+            &output,
+            modern(),
+            Some(3),
+            Path::new("t.v"),
+        );
+        assert_eq!(steps.len(), 2);
+        assert_eq!(
+            &steps[0].as_strings()[..4],
+            ["thumbnail", "in.png", "t.v", "800"]
+        );
+        assert_eq!(
+            steps[1].as_strings(),
+            [
+                "extract_band",
+                "t.v",
+                "out.avif[Q=50,effort=4,bitdepth=8]",
+                "0",
+                "--n",
+                "3"
+            ]
+        );
     }
 }

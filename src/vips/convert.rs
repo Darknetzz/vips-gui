@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::settings::{ConversionSettings, OverwritePolicy};
@@ -110,8 +110,97 @@ pub fn convert_one_cancellable(
         })?;
     }
 
-    let args = command::build(settings, input, &output, install.version);
+    let colour_bands = probe_opaque_alpha(install, settings, input);
+    let intermediate = intermediate_path();
+    let steps = command::build_steps(
+        settings,
+        input,
+        &output,
+        install.version,
+        colour_bands,
+        &intermediate,
+    );
 
+    // Set once the step that writes `output` (the last one) has started.
+    let mut wrote_output = false;
+    let mut result = Ok(());
+    for (i, args) in steps.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            result = Err(ConvertError::Cancelled);
+            break;
+        }
+        wrote_output = i + 1 == steps.len();
+        result = run_step(install, args, cancel, vips_concurrency);
+        if result.is_err() {
+            break;
+        }
+    }
+    // Only exists for a resize that dropped alpha; harmless to try regardless.
+    let _ = std::fs::remove_file(&intermediate);
+    if let Err(e) = result {
+        if wrote_output && matches!(e, ConvertError::Cancelled) {
+            // Remove the partial file, so a cancelled batch does not leave
+            // truncated images behind that look like successes.
+            let _ = std::fs::remove_file(&output);
+        }
+        return Err(e);
+    }
+
+    // A zero exit code with no file is not something libvips does, but the
+    // caller's progress reporting depends on the file being real, so check.
+    let bytes = match std::fs::metadata(&output) {
+        Ok(meta) => meta.len(),
+        Err(_) => {
+            return Err(ConvertError::OutputMissing {
+                output: output.display().to_string(),
+            });
+        }
+    };
+
+    Ok(Outcome::Written { output, bytes })
+}
+
+/// The number of colour bands to keep when the output should drop a fully
+/// opaque alpha band, or `None` to convert the image as it is.
+///
+/// Only probes when [`command::wants_alpha_probe`] says so. Best effort: if
+/// `vips stats` fails for any reason, the image keeps its alpha.
+pub fn probe_opaque_alpha(
+    install: &VipsInstall,
+    settings: &ConversionSettings,
+    input: &Path,
+) -> Option<u32> {
+    if !command::wants_alpha_probe(settings) {
+        return None;
+    }
+    let args = command::stats_args(input);
+    let output = install
+        .command()
+        .args(&args.0)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    command::opaque_alpha_colour_bands(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// A unique temporary `.v` path for a two-step conversion.
+pub fn intermediate_path() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("vips-gui-{}-{n}.v", std::process::id()))
+}
+
+/// Run one vips command to completion, killing it if `cancel` is set.
+fn run_step(
+    install: &VipsInstall,
+    args: &command::VipsArgs,
+    cancel: &AtomicBool,
+    vips_concurrency: usize,
+) -> Result<(), ConvertError> {
     let mut command = install.command();
     command.args(&args.0);
     if let Some((name, value)) = concurrency_env(vips_concurrency) {
@@ -135,9 +224,6 @@ pub fn convert_one_cancellable(
             // Best effort: if the child already exited, kill is a no-op.
             let _ = child.kill();
             let _ = child.wait();
-            // Remove the partial file, so a cancelled batch does not leave
-            // truncated images behind that look like successes.
-            let _ = std::fs::remove_file(&output);
             return Err(ConvertError::Cancelled);
         }
 
@@ -164,19 +250,7 @@ pub fn convert_one_cancellable(
             command: format!("{} {}", install.exe.display(), args.to_display_string()),
         });
     }
-
-    // A zero exit code with no file is not something libvips does, but the
-    // caller's progress reporting depends on the file being real, so check.
-    let bytes = match std::fs::metadata(&output) {
-        Ok(meta) => meta.len(),
-        Err(_) => {
-            return Err(ConvertError::OutputMissing {
-                output: output.display().to_string(),
-            });
-        }
-    };
-
-    Ok(Outcome::Written { output, bytes })
+    Ok(())
 }
 
 /// What to do about an existing output file.

@@ -20,7 +20,9 @@ use vips_gui::vips::discovery::{self, VipsInstall};
 /// Discover vips once per test binary. `None` means it is not installed.
 pub fn vips() -> Option<&'static VipsInstall> {
     static INSTALL: OnceLock<Option<VipsInstall>> = OnceLock::new();
-    INSTALL.get_or_init(|| discovery::discover(None).ok()).as_ref()
+    INSTALL
+        .get_or_init(|| discovery::discover(None).ok())
+        .as_ref()
 }
 
 /// Explain why a test did nothing, so a skip is never silent.
@@ -125,6 +127,11 @@ pub fn image_size(install: &VipsInstall, path: &Path) -> (u32, u32) {
         header_field(install, path, "width"),
         header_field(install, path, "height"),
     )
+}
+
+/// Number of bands in an image, read by `vipsheader`.
+pub fn image_bands(install: &VipsInstall, path: &Path) -> u32 {
+    header_field(install, path, "bands")
 }
 
 /// Read one numeric header field via `vipsheader -f <field>`.

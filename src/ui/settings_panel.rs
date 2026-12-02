@@ -56,8 +56,7 @@ fn show_performance(ui: &mut egui::Ui, performance: &mut PerformanceSettings) {
             let max_workers = PerformanceSettings::max_workers();
 
             ui.add(
-                egui::Slider::new(&mut performance.workers, 1..=max_workers)
-                    .text("Files at once"),
+                egui::Slider::new(&mut performance.workers, 1..=max_workers).text("Files at once"),
             )
             .on_hover_text(
                 "How many images are converted in parallel. \
@@ -102,10 +101,8 @@ fn show_format_selector(
             let supported = has_saver(capabilities, format);
             let selected = settings.format == format;
 
-            let response = ui.add_enabled(
-                supported,
-                egui::RadioButton::new(selected, format.label()),
-            );
+            let response =
+                ui.add_enabled(supported, egui::RadioButton::new(selected, format.label()));
 
             let response = if supported {
                 response.on_hover_text(format!(
@@ -439,7 +436,8 @@ fn show_avif_options(ui: &mut egui::Ui, settings: &mut ConversionSettings) -> bo
         &mut o.lossless,
         "Lossless",
         "lossless",
-        "Exact pixel reproduction. Very slow and very large.",
+        "Exact pixel reproduction. Very slow and very large. Stored as RGB rather \
+         than YUV, which Windows Explorer thumbnails show green and magenta.",
     );
 
     changed |= slider(
@@ -734,7 +732,11 @@ mod tests {
             avif: true,
         };
         for format in OutputFormat::ALL {
-            assert!(has_saver(caps, format), "{} should be offered", format.label());
+            assert!(
+                has_saver(caps, format),
+                "{} should be offered",
+                format.label()
+            );
         }
     }
 }

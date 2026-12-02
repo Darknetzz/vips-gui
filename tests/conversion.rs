@@ -137,7 +137,8 @@ fn never_upscale_leaves_a_small_image_alone() {
     settings.resize.max_height = 1000;
     settings.resize.never_upscale = true;
 
-    let outcome = convert::convert_one(install, &settings, &source).expect("conversion should work");
+    let outcome =
+        convert::convert_one(install, &settings, &source).expect("conversion should work");
     let Outcome::Written { output, .. } = outcome else {
         panic!("expected a written file");
     };
@@ -169,7 +170,8 @@ fn allowing_upscale_enlarges_to_the_box() {
     settings.resize.max_height = 400;
     settings.resize.never_upscale = false;
 
-    let outcome = convert::convert_one(install, &settings, &source).expect("conversion should work");
+    let outcome =
+        convert::convert_one(install, &settings, &source).expect("conversion should work");
     let Outcome::Written { output, .. } = outcome else {
         panic!("expected a written file");
     };
@@ -344,7 +346,10 @@ fn overwrite_policies_behave_as_advertised_on_real_files() {
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "jpg"))
         .count();
-    assert_eq!(jpgs, 2, "no unexpected extra files should have been created");
+    assert_eq!(
+        jpgs, 2,
+        "no unexpected extra files should have been created"
+    );
 }
 
 #[test]
@@ -418,4 +423,63 @@ fn subsampling_option_reaches_the_encoder() {
         off > on,
         "subsample-mode=off ({off} bytes) should exceed on ({on} bytes)"
     );
+}
+
+/// AVIF output drops an alpha band that is 255 everywhere, because Windows
+/// renders AVIF alpha planes green in Explorer thumbnails, and keeps one that
+/// actually has transparency in it.
+#[test]
+fn avif_drops_only_a_fully_opaque_alpha_band() {
+    let Some(install) = common::vips() else {
+        common::skip("avif_drops_only_a_fully_opaque_alpha_band");
+        return;
+    };
+    if !install.capabilities.avif {
+        eprintln!("skipping: this libvips build has no heifsave");
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let rgb = dir.path().join("rgb.png");
+    common::make_source_image(install, &rgb, SRC_W, SRC_H);
+
+    let opaque = dir.path().join("opaque.png");
+    let translucent = dir.path().join("translucent.png");
+    for (path, alpha) in [(&opaque, "255"), (&translucent, "128")] {
+        let p = path.to_string_lossy();
+        common::run_ok(
+            install,
+            &["bandjoin_const", &rgb.to_string_lossy(), &p, alpha],
+        );
+        assert_eq!(common::image_bands(install, path), 4);
+    }
+
+    for resize in [false, true] {
+        let mut settings = ConversionSettings::default();
+        settings.format = OutputFormat::Avif;
+        settings.avif.effort = 0;
+        settings.overwrite = OverwritePolicy::Overwrite;
+        settings.resize.enabled = resize;
+        settings.resize.max_width = 200;
+        settings.resize.max_height = 200;
+        settings.destination =
+            OutputDestination::Directory(dir.path().join(format!("out-{resize}")));
+
+        for (source, expected_bands) in [(&opaque, 3), (&translucent, 4)] {
+            let Outcome::Written { output, .. } =
+                convert::convert_one(install, &settings, source).expect("conversion should work")
+            else {
+                panic!("expected a written file");
+            };
+            assert_eq!(
+                common::image_bands(install, &output),
+                expected_bands,
+                "{} with resize={resize}",
+                source.display()
+            );
+            if resize {
+                assert_eq!(common::image_size(install, &output), (200, 150));
+            }
+        }
+    }
 }

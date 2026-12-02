@@ -138,8 +138,23 @@ pub fn render(
     let encoded = scratch.join(format!("preview-encode.{}", settings.format.extension()));
     let _ = std::fs::remove_file(&encoded);
 
-    let args = command::build(settings, input, &encoded, install.version);
-    let encode_result = run(install, &args.0, false, cancel);
+    // Same steps as the real conversion, so the predicted size matches.
+    let colour_bands = crate::vips::convert::probe_opaque_alpha(install, settings, input);
+    let intermediate = scratch.join("preview-intermediate.v");
+    let steps = command::build_steps(
+        settings,
+        input,
+        &encoded,
+        install.version,
+        colour_bands,
+        &intermediate,
+    );
+    let encode_result = {
+        let _intermediate_cleanup = Cleanup(&intermediate);
+        steps
+            .iter()
+            .try_for_each(|args| run(install, &args.0, false, cancel).map(drop))
+    };
 
     // Whatever happens next, do not leave the intermediate file behind.
     let cleanup = Cleanup(&encoded);
@@ -345,7 +360,11 @@ fn read_dimensions(install: &VipsInstall, image: &Path) -> Option<(u32, u32)> {
         let mut command = std::process::Command::new(&exe);
         crate::vips::hide_console(&mut command);
         let output = command
-            .args([std::ffi::OsStr::new("-f"), std::ffi::OsStr::new(field), image.as_os_str()])
+            .args([
+                std::ffi::OsStr::new("-f"),
+                std::ffi::OsStr::new(field),
+                image.as_os_str(),
+            ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
@@ -662,7 +681,9 @@ mod tests {
 
     #[test]
     fn png_signature_detection_rejects_non_png_data() {
-        assert!(is_png(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00]));
+        assert!(is_png(&[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00
+        ]));
         assert!(!is_png(b""));
         assert!(!is_png(b"not a png at all"));
         // A truncated signature is not a PNG.
@@ -713,7 +734,10 @@ mod tests {
         slot.shutdown();
 
         let taken = handle.join().expect("thread should not panic");
-        assert!(taken.is_none(), "shutdown should return None, not a request");
+        assert!(
+            taken.is_none(),
+            "shutdown should return None, not a request"
+        );
     }
 
     #[test]
