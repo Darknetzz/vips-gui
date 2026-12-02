@@ -55,6 +55,10 @@ sure it is not.
 
 - **Batch conversion.** Drop in files or whole folder trees; non-images are
   filtered out automatically.
+- **Filter by type.** One toggle per file type in the queue (jpg, png, webp,
+  avif, ...) decides which files the next conversion picks up. Files already
+  in the output format (AVIF to AVIF, say) are skipped by default. Filtered
+  files stay in the list, faded, so nothing is lost by flipping a filter.
 - **Full encoder control.** Every relevant libvips save option is exposed, and
   each control names the option it drives so it can be looked up in the libvips
   reference.

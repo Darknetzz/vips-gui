@@ -99,7 +99,7 @@ fn a_dropped_folder_of_mixed_content_converts_only_the_images() {
         queue.jobs_mut()[index].status = status;
     }
 
-    let tally = queue.tally();
+    let tally = queue.tally(settings.format);
     assert_eq!(
         (tally.done, tally.failed, tally.skipped),
         (5, 0, 0),
@@ -243,7 +243,7 @@ fn one_bad_file_does_not_stop_the_rest_of_the_batch() {
         queue.jobs_mut()[index].status = status;
     }
 
-    let tally = queue.tally();
+    let tally = queue.tally(settings.format);
     assert_eq!(tally.done, 2, "the two good files should convert");
     assert_eq!(tally.failed, 1, "the broken one should be marked failed");
 
