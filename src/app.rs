@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::job::{JobQueue, JobStatus};
+use crate::job::JobQueue;
 use crate::settings::{ConversionSettings, PerformanceSettings};
 use crate::ui;
 use crate::ui::preview_panel::PreviewTextures;
@@ -103,6 +103,12 @@ impl App {
         {
             queue.include_subfolders = include;
         }
+        if let Some(skip) = cc
+            .storage
+            .and_then(|storage| eframe::get_value(storage, Self::SKIP_SAME_FORMAT_KEY))
+        {
+            queue.filter.skip_same_format = skip;
+        }
 
         let mut app = Self {
             vips: VipsState::Unavailable(Box::new(DiscoveryError::NotFound)),
@@ -159,6 +165,10 @@ impl App {
     const PERFORMANCE_KEY: &'static str = "performance";
     /// Storage key for the "Include subfolders" toggle.
     const SUBFOLDERS_KEY: &'static str = "include_subfolders";
+    /// Storage key for the "Skip files already in <format>" toggle. The
+    /// per-extension choices are not persisted: they only make sense for the
+    /// files that happen to be queued.
+    const SKIP_SAME_FORMAT_KEY: &'static str = "skip_same_format";
 
     /// Attempt discovery and record the outcome.
     fn run_discovery(&mut self) {
@@ -212,7 +222,7 @@ impl App {
         // Take in whatever the workers reported since the last frame.
         self.poll_runner(ui.ctx());
 
-        let tally = self.queue.tally();
+        let tally = self.queue.tally(self.settings.format);
         let busy = self.runner.is_some();
 
         self.handle_shortcuts(ui.ctx(), busy);
@@ -283,7 +293,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin::same(4)))
             .show(ui, |ui| {
-                let list_action = ui::file_list::show(ui, &self.queue, busy);
+                let list_action = ui::file_list::show(ui, &self.queue, self.settings.format, busy);
                 self.apply_list_action(list_action, ui.ctx());
             });
 
@@ -425,6 +435,10 @@ impl App {
             ui::file_list::Action::None => {}
             ui::file_list::Action::Select(index) => self.queue.selected = Some(index),
             ui::file_list::Action::Remove(index) => self.queue.remove(index),
+            ui::file_list::Action::ToggleExtension(key) => self.queue.filter.toggle(&key),
+            ui::file_list::Action::SetSkipSameFormat(skip) => {
+                self.queue.filter.skip_same_format = skip;
+            }
             ui::file_list::Action::CopyError(text) => {
                 ctx.copy_text(text);
                 self.notice = Some("Error copied to the clipboard.".to_owned());
@@ -438,14 +452,7 @@ impl App {
             return;
         }
 
-        let jobs: Vec<(usize, std::path::PathBuf)> = self
-            .queue
-            .jobs()
-            .iter()
-            .enumerate()
-            .filter(|(_, job)| job.status == JobStatus::Queued)
-            .map(|(index, job)| (index, job.input.clone()))
-            .collect();
+        let jobs = self.queue.runnable(self.settings.format);
 
         if jobs.is_empty() {
             self.notice = Some("Nothing to convert.".to_owned());
@@ -499,7 +506,7 @@ impl App {
             }
         }
 
-        let tally = self.queue.tally();
+        let tally = self.queue.tally(self.settings.format);
         self.notice = Some(if cancelled {
             format!(
                 "Cancelled after {:.1}s. {} converted, {} skipped, {} failed, {} still queued.",
@@ -675,7 +682,7 @@ impl App {
                 format!(
                     "{} of {} · {} running",
                     tally.finished(),
-                    tally.total(),
+                    tally.active(),
                     tally.running
                 )
             };
@@ -691,9 +698,14 @@ impl App {
             if tally.total() == 0 {
                 ui.label(egui::RichText::new("No files queued").weak().size(12.0));
             } else {
+                let filtered = if tally.filtered > 0 {
+                    format!(" · {} filtered out", tally.filtered)
+                } else {
+                    String::new()
+                };
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} file{} · {} done · {} skipped · {} failed",
+                        "{} file{}{filtered} · {} done · {} skipped · {} failed",
                         tally.total(),
                         if tally.total() == 1 { "" } else { "s" },
                         tally.done,
@@ -786,6 +798,11 @@ impl eframe::App for App {
             storage,
             Self::SUBFOLDERS_KEY,
             &self.queue.include_subfolders,
+        );
+        eframe::set_value(
+            storage,
+            Self::SKIP_SAME_FORMAT_KEY,
+            &self.queue.filter.skip_same_format,
         );
     }
 }

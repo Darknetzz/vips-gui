@@ -1,9 +1,11 @@
 //! The queue of files to convert, and the per-file status the UI displays.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
+
+use crate::settings::OutputFormat;
 
 /// Input extensions we offer to load.
 ///
@@ -24,6 +26,71 @@ pub fn is_supported_input(path: &Path) -> bool {
             INPUT_EXTENSIONS.contains(&lower.as_str())
         })
         .unwrap_or(false)
+}
+
+/// The extension of `path` as a filter key: lowercased, with spellings of the
+/// same format folded together (`jpeg`/`jpe`/`jfif` are `jpg`, `tiff` is
+/// `tif`, `heif` is `heic`), so the filter shows one entry per format and
+/// matches [`OutputFormat::extension`]. Empty for a path without one.
+pub fn extension_key(path: &Path) -> String {
+    let lower = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match lower.as_str() {
+        "jpeg" | "jpe" | "jfif" => "jpg".to_owned(),
+        "tiff" => "tif".to_owned(),
+        "heif" => "heic".to_owned(),
+        _ => lower,
+    }
+}
+
+/// Which queued files take part in the next conversion.
+///
+/// Filtering never removes rows: an excluded file stays in the list, dimmed,
+/// so flipping a filter back is free and nothing is lost by accident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputFilter {
+    /// Extension keys (see [`extension_key`]) the user switched off.
+    pub excluded: BTreeSet<String>,
+    /// Leave out files already in the output format, e.g. AVIF to AVIF.
+    /// On by default: re-encoding a file into its own format is rarely what a
+    /// batch is for, and it is lossy for every format but PNG.
+    pub skip_same_format: bool,
+}
+
+impl Default for InputFilter {
+    fn default() -> Self {
+        Self {
+            excluded: BTreeSet::new(),
+            skip_same_format: true,
+        }
+    }
+}
+
+impl InputFilter {
+    /// True when `skip_same_format` is what excludes `key` for `format`.
+    pub fn is_same_format(&self, key: &str, format: OutputFormat) -> bool {
+        self.skip_same_format && key == format.extension()
+    }
+
+    /// Whether files with this extension key convert to `format`.
+    pub fn includes_key(&self, key: &str, format: OutputFormat) -> bool {
+        !self.excluded.contains(key) && !self.is_same_format(key, format)
+    }
+
+    /// Whether this file converts to `format`.
+    pub fn includes(&self, path: &Path, format: OutputFormat) -> bool {
+        self.includes_key(&extension_key(path), format)
+    }
+
+    /// Flip one extension on or off.
+    pub fn toggle(&mut self, key: &str) {
+        if !self.excluded.remove(key) {
+            self.excluded.insert(key.to_owned());
+        }
+    }
 }
 
 /// Where a single file is in its lifecycle.
@@ -147,6 +214,8 @@ pub struct JobQueue {
     pub selected: Option<usize>,
     /// Whether adding a folder also walks its subfolders.
     pub include_subfolders: bool,
+    /// Which files the next conversion picks up.
+    pub filter: InputFilter,
 }
 
 impl Default for JobQueue {
@@ -156,6 +225,7 @@ impl Default for JobQueue {
             seen: HashSet::new(),
             selected: None,
             include_subfolders: true,
+            filter: InputFilter::default(),
         }
     }
 }
@@ -341,11 +411,40 @@ impl JobQueue {
         }
     }
 
-    /// Counts by status, for the summary line.
-    pub fn tally(&self) -> Tally {
+    /// True when the job is still waiting but the filter leaves it out of a
+    /// conversion to `format`. Finished jobs are never "filtered": they
+    /// already have a result to show.
+    pub fn is_filtered(&self, job: &Job, format: OutputFormat) -> bool {
+        job.status == JobStatus::Queued && !self.filter.includes(&job.input, format)
+    }
+
+    /// The queued jobs a conversion to `format` should run, with their indices.
+    pub fn runnable(&self, format: OutputFormat) -> Vec<(usize, PathBuf)> {
+        self.jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, job)| job.status == JobStatus::Queued && !self.is_filtered(job, format))
+            .map(|(index, job)| (index, job.input.clone()))
+            .collect()
+    }
+
+    /// Every extension key in the queue with how many files have it, in
+    /// alphabetical order, for the filter controls.
+    pub fn extension_counts(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for job in &self.jobs {
+            *counts.entry(extension_key(&job.input)).or_default() += 1;
+        }
+        counts
+    }
+
+    /// Counts by status for a conversion to `format`, for the summary line.
+    /// Queued jobs the filter leaves out count as `filtered`, not `queued`.
+    pub fn tally(&self, format: OutputFormat) -> Tally {
         let mut t = Tally::default();
         for job in &self.jobs {
             match job.status {
+                JobStatus::Queued if self.is_filtered(job, format) => t.filtered += 1,
                 JobStatus::Queued => t.queued += 1,
                 JobStatus::Running => t.running += 1,
                 JobStatus::Done { .. } => t.done += 1,
@@ -365,10 +464,18 @@ pub struct Tally {
     pub done: usize,
     pub skipped: usize,
     pub failed: usize,
+    /// Queued, but left out by the input filter.
+    pub filtered: usize,
 }
 
 impl Tally {
+    /// Every row in the list, filtered or not.
     pub fn total(self) -> usize {
+        self.active() + self.filtered
+    }
+
+    /// The rows that take part in a conversion: everything but `filtered`.
+    pub fn active(self) -> usize {
         self.queued + self.running + self.done + self.skipped + self.failed
     }
 
@@ -376,9 +483,10 @@ impl Tally {
         self.done + self.skipped + self.failed
     }
 
-    /// Progress from 0.0 to 1.0. An empty queue counts as complete.
+    /// Progress from 0.0 to 1.0, over the rows that take part. An empty queue
+    /// counts as complete.
     pub fn fraction(self) -> f32 {
-        let total = self.total();
+        let total = self.active();
         if total == 0 {
             return 1.0;
         }
@@ -813,7 +921,7 @@ mod tests {
         };
         queue.jobs_mut()[2].status = JobStatus::Running;
 
-        let t = queue.tally();
+        let t = queue.tally(OutputFormat::Webp);
         assert_eq!(t.done, 1);
         assert_eq!(t.failed, 1);
         assert_eq!(t.running, 1);
@@ -883,6 +991,96 @@ mod tests {
                 command: None
             }
             .is_finished()
+        );
+    }
+
+    #[test]
+    fn extension_keys_fold_spellings_of_one_format() {
+        for (name, key) in [
+            ("a.JPG", "jpg"),
+            ("a.jpeg", "jpg"),
+            ("a.JFIF", "jpg"),
+            ("a.tiff", "tif"),
+            ("a.HEIF", "heic"),
+            ("a.avif", "avif"),
+            ("noext", ""),
+        ] {
+            assert_eq!(extension_key(Path::new(name)), key, "{name}");
+        }
+        // Every output format's extension is its own key, so the same-format
+        // check compares like with like.
+        for format in OutputFormat::ALL {
+            assert_eq!(
+                extension_key(Path::new(&format!("x.{}", format.extension()))),
+                format.extension()
+            );
+        }
+    }
+
+    #[test]
+    fn files_already_in_the_output_format_are_filtered_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        make_tree(dir.path(), &["a.avif", "b.AVIF", "c.webp", "d.png"]);
+        let mut queue = JobQueue::default();
+        queue.add_paths([dir.path()]);
+
+        let t = queue.tally(OutputFormat::Avif);
+        assert_eq!((t.queued, t.filtered, t.total()), (2, 2, 4));
+        let mut names: Vec<String> = queue
+            .runnable(OutputFormat::Avif)
+            .into_iter()
+            .map(|(_, p)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["c.webp", "d.png"]);
+
+        // A different target picks the AVIFs back up and drops the WebP.
+        let t = queue.tally(OutputFormat::Webp);
+        assert_eq!((t.queued, t.filtered), (3, 1));
+
+        // And the toggle turns it off entirely.
+        queue.filter.skip_same_format = false;
+        assert_eq!(queue.tally(OutputFormat::Avif).queued, 4);
+    }
+
+    #[test]
+    fn excluding_an_extension_filters_every_spelling_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        make_tree(dir.path(), &["a.jpg", "b.JPEG", "c.png"]);
+        let mut queue = JobQueue::default();
+        queue.add_paths([dir.path()]);
+
+        assert_eq!(
+            queue.extension_counts().into_iter().collect::<Vec<_>>(),
+            [("jpg".to_owned(), 2), ("png".to_owned(), 1)]
+        );
+
+        queue.filter.toggle("jpg");
+        let runnable = queue.runnable(OutputFormat::Webp);
+        assert_eq!(runnable.len(), 1);
+        assert!(runnable[0].1.ends_with("c.png"));
+
+        queue.filter.toggle("jpg");
+        assert_eq!(queue.runnable(OutputFormat::Webp).len(), 3);
+    }
+
+    #[test]
+    fn finished_jobs_are_never_counted_as_filtered() {
+        let dir = tempfile::tempdir().unwrap();
+        make_tree(dir.path(), &["a.avif", "b.avif"]);
+        let mut queue = JobQueue::default();
+        queue.add_paths([dir.path()]);
+        queue.jobs_mut()[0].status = JobStatus::Done {
+            output: PathBuf::from("a.webp"),
+            bytes: 1,
+        };
+
+        // Switching the target to AVIF afterwards must not hide the result.
+        let t = queue.tally(OutputFormat::Avif);
+        assert_eq!((t.done, t.filtered, t.queued), (1, 1, 0));
+        assert!(
+            (t.fraction() - 1.0).abs() < f32::EPSILON,
+            "filtered rows are not pending work"
         );
     }
 }

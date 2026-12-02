@@ -2,6 +2,7 @@
 
 use crate::app::format_bytes;
 use crate::job::{JobQueue, JobStatus};
+use crate::settings::OutputFormat;
 
 /// What the user did to the list this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,10 +14,16 @@ pub enum Action {
     Remove(usize),
     /// Put this error message on the clipboard.
     CopyError(String),
+    /// Include or exclude every file with this extension key.
+    ToggleExtension(String),
+    /// Change whether files already in the output format are left out.
+    SetSkipSameFormat(bool),
 }
 
-/// Draw the list. `busy` disables the destructive controls mid-conversion.
-pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
+/// Draw the list. `format` is the output format, which decides what the
+/// same-format filter leaves out. `busy` disables the destructive controls
+/// mid-conversion.
+pub fn show(ui: &mut egui::Ui, queue: &JobQueue, format: OutputFormat, busy: bool) -> Action {
     let mut action = Action::None;
 
     if queue.is_empty() {
@@ -47,6 +54,7 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
             );
         });
     });
+    show_filter(ui, queue, format, busy, &mut action);
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical()
@@ -54,6 +62,7 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
         .show(ui, |ui| {
             for (index, job) in queue.jobs().iter().enumerate() {
                 let selected = queue.selected == Some(index);
+                let filtered = queue.is_filtered(job, format);
 
                 // One clickable row. A frame gives the selection something
                 // visible to fill without needing a custom widget.
@@ -67,6 +76,11 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
                             })
                             .inner_margin(egui::Margin::symmetric(6, 4))
                             .show(ui, |ui| {
+                                // Filtered rows stay in the list, faded, so
+                                // flipping a filter back loses nothing.
+                                if filtered {
+                                    ui.multiply_opacity(0.4);
+                                }
                                 ui.horizontal(|ui| {
                                     // Status glyph plus text, so the state is
                                     // legible without relying on colour.
@@ -75,7 +89,13 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
                                             .color(status_colour(ui, &job.status))
                                             .monospace(),
                                     )
-                                    .on_hover_text(job.status.label());
+                                    .on_hover_text(
+                                        if filtered {
+                                            "Filtered out"
+                                        } else {
+                                            job.status.label()
+                                        },
+                                    );
 
                                     // File name takes the slack, so the
                                     // controls on the right stay put.
@@ -153,7 +173,15 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
                         egui::WidgetType::SelectableLabel,
                         true,
                         selected,
-                        format!("{}, {}", job.display_name(), job.status.label()),
+                        format!(
+                            "{}, {}",
+                            job.display_name(),
+                            if filtered {
+                                "Filtered out"
+                            } else {
+                                job.status.label()
+                            }
+                        ),
                     )
                 });
                 if !selected && row.hovered() {
@@ -163,6 +191,78 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
         });
 
     action
+}
+
+/// One toggle per extension in the queue, plus the same-format switch.
+///
+/// The extension under the output format is shown switched off and disabled
+/// while "Skip files already in …" is on, so there is one obvious control for
+/// it rather than two that disagree.
+fn show_filter(
+    ui: &mut egui::Ui,
+    queue: &JobQueue,
+    format: OutputFormat,
+    busy: bool,
+    action: &mut Action,
+) {
+    let counts = queue.extension_counts();
+    let filter = &queue.filter;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Include:").size(12.0));
+        for (key, count) in &counts {
+            let name = if key.is_empty() {
+                "(none)"
+            } else {
+                key.as_str()
+            };
+            let same_format = filter.is_same_format(key, format);
+            let included = filter.includes_key(key, format);
+            let chip = ui
+                .add_enabled(
+                    !busy && !same_format,
+                    egui::Button::selectable(
+                        included,
+                        egui::RichText::new(format!("{name} {count}")).size(12.0),
+                    ),
+                )
+                .on_hover_text(if included {
+                    format!("Click to leave out the .{name} files")
+                } else {
+                    format!("Click to convert the .{name} files")
+                })
+                .on_disabled_hover_text(if same_format {
+                    format!(
+                        "Already {}. Untick \"Skip files already in {}\" to include them.",
+                        format.label(),
+                        format.label()
+                    )
+                } else {
+                    "Not while converting".to_owned()
+                });
+            if chip.clicked() {
+                *action = Action::ToggleExtension(key.clone());
+            }
+        }
+
+        ui.separator();
+
+        let mut skip = filter.skip_same_format;
+        if ui
+            .add_enabled(
+                !busy,
+                egui::Checkbox::new(
+                    &mut skip,
+                    egui::RichText::new(format!("Skip files already in {}", format.label()))
+                        .size(12.0),
+                ),
+            )
+            .on_hover_text("Leave out files whose type matches the output format")
+            .changed()
+        {
+            *action = Action::SetSkipSameFormat(skip);
+        }
+    });
 }
 
 /// The per-row right-hand detail: sizes, or the error and its copy button.
@@ -259,4 +359,34 @@ fn show_empty_state(ui: &mut egui::Ui) {
             });
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Render the list headlessly with the filter row and faded rows in play,
+    /// for both an idle and a busy queue, so the layout code at least runs.
+    #[test]
+    fn renders_with_filters_active() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.avif", "b.webp", "c.JPEG", "sub/d.png"] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let mut queue = JobQueue::default();
+        queue.add_paths([dir.path()]);
+        queue.filter.toggle("png");
+
+        let ctx = egui::Context::default();
+        for busy in [false, true] {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let action = show(ui, &queue, OutputFormat::Avif, busy);
+                assert_eq!(action, Action::None, "nothing was clicked");
+            });
+            // Undrained texture deltas trip an epaint assertion on drop.
+            output.textures_delta.clear();
+        }
+    }
 }
