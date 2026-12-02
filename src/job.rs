@@ -68,9 +68,9 @@ impl JobStatus {
         match self {
             Self::Queued => "·",
             Self::Running => "»",
-            Self::Done { .. } => "✔",
+            Self::Done { .. } => crate::ui::glyph::DONE,
             Self::Skipped { .. } => "–",
-            Self::Failed { .. } => "✖",
+            Self::Failed { .. } => crate::ui::glyph::FAILED,
         }
     }
 

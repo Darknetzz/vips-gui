@@ -707,8 +707,9 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(format!(
-                        "libvips {} · → {}",
+                        "libvips {} · {} {}",
                         install.version,
+                        ui::glyph::TO,
                         self.settings.format.label()
                     ))
                     .weak()

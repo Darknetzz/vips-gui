@@ -37,9 +37,13 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
-                egui::RichText::new("↑ ↓ to select · Delete to remove")
-                    .weak()
-                    .size(11.0),
+                egui::RichText::new(format!(
+                    "{} {} to select · Delete to remove",
+                    super::glyph::UP,
+                    super::glyph::DOWN
+                ))
+                .weak()
+                .size(11.0),
             );
         });
     });
@@ -110,7 +114,8 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
                                             let remove = ui
                                                 .add_enabled(
                                                     !busy,
-                                                    egui::Button::new("✕").frame(false),
+                                                    egui::Button::new(super::glyph::REMOVE)
+                                                        .frame(false),
                                                 )
                                                 .on_hover_text(format!(
                                                     "Remove {} from the list",
