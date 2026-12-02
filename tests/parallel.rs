@@ -164,8 +164,7 @@ fn parallel_conversion_beats_a_single_worker_on_real_encodes() {
     };
 
     let time_with = |workers: usize, vips_concurrency: usize, subdir: &str| -> Duration {
-        let jobs: Vec<(usize, std::path::PathBuf)> =
-            sources.iter().cloned().enumerate().collect();
+        let jobs: Vec<(usize, std::path::PathBuf)> = sources.iter().cloned().enumerate().collect();
         let converter: Arc<dyn Converter> =
             Arc::new(VipsConverter::new(install.clone(), vips_concurrency));
         let start = Instant::now();
@@ -406,7 +405,8 @@ fn conversions_succeed_at_every_offered_concurrency_setting() {
         let converter: Arc<dyn Converter> =
             Arc::new(VipsConverter::new(install.clone(), concurrency));
         let mut per_run = settings.clone();
-        per_run.destination = OutputDestination::Directory(dir.path().join(format!("c{concurrency}")));
+        per_run.destination =
+            OutputDestination::Directory(dir.path().join(format!("c{concurrency}")));
 
         let runner = BatchRunner::start(converter, per_run, vec![(0, source.clone())], 1, None);
         let mut updates = drain_until_finished(&runner, Duration::from_secs(60));

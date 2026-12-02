@@ -301,7 +301,10 @@ impl App {
             self.queue.select_previous();
         }
         // Removing a row mid-batch would desynchronise the worker indices.
-        if delete && !busy && let Some(selected) = self.queue.selected {
+        if delete
+            && !busy
+            && let Some(selected) = self.queue.selected
+        {
             self.queue.remove(selected);
         }
     }
@@ -341,11 +344,7 @@ impl App {
             egui::Id::new("drop_overlay"),
         ));
         let screen = ctx.viewport_rect();
-        painter.rect_filled(
-            screen,
-            0.0,
-            egui::Color32::from_black_alpha(160),
-        );
+        painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(160));
         painter.text(
             screen.center(),
             egui::Align2::CENTER_CENTER,
@@ -608,10 +607,8 @@ impl App {
                         }
                         (Err(message), _) | (_, Err(message)) => {
                             self.preview_state = None;
-                            self.preview_error = Some((
-                                file_name,
-                                PreviewError::VipsFailed { message },
-                            ));
+                            self.preview_error =
+                                Some((file_name, PreviewError::VipsFailed { message }));
                         }
                     }
                 }
@@ -627,10 +624,7 @@ impl App {
     fn show_preview(&self, ui: &mut egui::Ui) {
         use ui::preview_panel::PreviewState;
 
-        let selected_name = self
-            .queue
-            .selected_job()
-            .map(crate::job::Job::display_name);
+        let selected_name = self.queue.selected_job().map(crate::job::Job::display_name);
 
         let state = match (&selected_name, &self.preview_error, &self.preview_state) {
             (None, _, _) => PreviewState::NoSelection,

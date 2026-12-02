@@ -116,7 +116,7 @@ pub struct JpegOptions {
 impl Default for JpegOptions {
     fn default() -> Self {
         Self {
-            quality: 80, // libvips defaults to 75; 80 is a friendlier starting point.
+            quality: 80,           // libvips defaults to 75; 80 is a friendlier starting point.
             optimize_coding: true, // Free size win for a little CPU.
             progressive: true,
             optimize_scans: false,
@@ -427,11 +427,7 @@ impl ConversionSettings {
     /// Resolve the output path for one input, before collision handling.
     pub fn output_path_for(&self, input: &std::path::Path) -> PathBuf {
         let stem = input.file_stem().unwrap_or_default();
-        let file_name = format!(
-            "{}.{}",
-            stem.to_string_lossy(),
-            self.format.extension()
-        );
+        let file_name = format!("{}.{}", stem.to_string_lossy(), self.format.extension());
 
         match &self.destination {
             OutputDestination::SameAsSource => input

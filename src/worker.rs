@@ -472,8 +472,7 @@ mod tests {
         let updates = run_to_completion(stub as Arc<dyn Converter>, jobs(4), 2);
 
         for index in 0..4 {
-            let for_index: Vec<&JobUpdate> =
-                updates.iter().filter(|u| u.index == index).collect();
+            let for_index: Vec<&JobUpdate> = updates.iter().filter(|u| u.index == index).collect();
             assert!(
                 for_index.len() >= 2,
                 "job {index} should have a Running and a final update"
@@ -601,10 +600,7 @@ mod tests {
         // The interrupted job goes back to Queued so a re-run retries it,
         // rather than being left stuck showing a spinner.
         let finals = final_statuses(&updates);
-        let requeued = finals
-            .values()
-            .filter(|s| **s == JobStatus::Queued)
-            .count();
+        let requeued = finals.values().filter(|s| **s == JobStatus::Queued).count();
         assert!(
             requeued >= 1,
             "the interrupted job should be requeued, statuses: {finals:?}"

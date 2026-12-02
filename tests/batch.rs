@@ -73,7 +73,10 @@ fn a_dropped_folder_of_mixed_content_converts_only_the_images() {
 
     // Every job knows its input size, which the list uses before conversion.
     assert!(
-        queue.jobs().iter().all(|j| j.input_bytes.is_some_and(|b| b > 0)),
+        queue
+            .jobs()
+            .iter()
+            .all(|j| j.input_bytes.is_some_and(|b| b > 0)),
         "input sizes should have been read at add time"
     );
 
@@ -105,7 +108,10 @@ fn a_dropped_folder_of_mixed_content_converts_only_the_images() {
     assert_eq!(tally.fraction(), 1.0, "progress should read as complete");
 
     // The output directory was created on demand and holds five webp files.
-    assert!(out_dir.is_dir(), "the output folder should have been created");
+    assert!(
+        out_dir.is_dir(),
+        "the output folder should have been created"
+    );
     let mut written: Vec<String> = std::fs::read_dir(&out_dir)
         .expect("read output dir")
         .flatten()
@@ -194,7 +200,10 @@ fn same_as_source_writes_next_to_each_original_across_subfolders() {
 
     // Each output sits beside its own source, not pooled together.
     assert!(a.join("first.jpg").is_file(), "albumA/first.jpg missing");
-    assert!(b.join("second.jpg").is_file(), "albumB/sub/second.jpg missing");
+    assert!(
+        b.join("second.jpg").is_file(),
+        "albumB/sub/second.jpg missing"
+    );
 }
 
 #[test]

@@ -54,15 +54,14 @@ fn parsed_capabilities_match_what_the_savers_can_actually_do() {
 
         let output = install
             .command()
-            .args(
-                &vips_gui::vips::command::build(&settings, &source, &target, install.version).0,
-            )
+            .args(&vips_gui::vips::command::build(&settings, &source, &target, install.version).0)
             .output()
             .expect("vips should run");
 
         let actually_worked = output.status.success() && target.is_file();
         assert_eq!(
-            claimed, actually_worked,
+            claimed,
+            actually_worked,
             "capabilities claim {} is {} but converting {} \
              (stderr: {})",
             format.label(),

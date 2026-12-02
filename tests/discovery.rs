@@ -48,8 +48,8 @@ fn validating_a_non_vips_executable_fails_cleanly() {
         return;
     }
 
-    let err = discovery::discover(Some(&not_vips))
-        .expect_err("a non-vips executable must not validate");
+    let err =
+        discovery::discover(Some(&not_vips)).expect_err("a non-vips executable must not validate");
     assert!(
         matches!(
             err,

@@ -78,16 +78,8 @@ pub fn show(ui: &mut egui::Ui, state: PreviewState<'_>) {
 }
 
 /// The populated panel.
-fn show_ready(
-    ui: &mut egui::Ui,
-    file_name: &str,
-    preview: &Preview,
-    textures: &PreviewTextures,
-) {
-    ui.add(
-        egui::Label::new(egui::RichText::new(file_name).size(12.0))
-            .truncate(),
-    );
+fn show_ready(ui: &mut egui::Ui, file_name: &str, preview: &Preview, textures: &PreviewTextures) {
+    ui.add(egui::Label::new(egui::RichText::new(file_name).size(12.0)).truncate());
     ui.add_space(6.0);
 
     // The size comparison is the headline number, so it goes first.

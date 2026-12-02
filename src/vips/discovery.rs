@@ -43,10 +43,7 @@ impl VipsVersion {
             .trim_start_matches(['-', ' ']);
 
         // Cut any pre-release or build suffix: `8.15.0-rc2` -> `8.15.0`.
-        let core = digits
-            .split(['-', '+'])
-            .next()
-            .filter(|s| !s.is_empty())?;
+        let core = digits.split(['-', '+']).next().filter(|s| !s.is_empty())?;
 
         let mut parts = core.split('.');
         let major = parts.next()?.parse().ok()?;
@@ -313,7 +310,12 @@ fn probe_capabilities(exe: &Path) -> Option<Capabilities> {
 fn scan_well_known_dirs() -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
 
-    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "USERPROFILE"] {
+    for var in [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+    ] {
         if let Some(base) = std::env::var_os(var) {
             let base = PathBuf::from(base);
             roots.push(base.clone());
@@ -322,7 +324,12 @@ fn scan_well_known_dirs() -> Option<PathBuf> {
     }
     // Scoop and Chocolatey shim locations.
     if let Some(home) = std::env::var_os("USERPROFILE") {
-        roots.push(PathBuf::from(&home).join("scoop").join("apps").join("libvips"));
+        roots.push(
+            PathBuf::from(&home)
+                .join("scoop")
+                .join("apps")
+                .join("libvips"),
+        );
         roots.push(PathBuf::from(&home).join("scoop").join("shims"));
     }
     if let Some(choco) = std::env::var_os("ChocolateyInstall") {
@@ -542,7 +549,9 @@ mod tests {
 
         let result = discover(Some(&fake));
         match result {
-            Err(DiscoveryError::NotExecutable { .. } | DiscoveryError::UnreadableVersion { .. }) => {}
+            Err(
+                DiscoveryError::NotExecutable { .. } | DiscoveryError::UnreadableVersion { .. },
+            ) => {}
             other => panic!("expected the override to be attempted and rejected, got {other:?}"),
         }
     }

@@ -97,7 +97,8 @@ fn the_predicted_size_equals_the_size_of_a_real_conversion() {
 
         // Now do the conversion for real, into a fresh directory.
         let mut real_settings = settings.clone();
-        real_settings.destination = OutputDestination::Directory(dir.path().join(format!("r{index}")));
+        real_settings.destination =
+            OutputDestination::Directory(dir.path().join(format!("r{index}")));
         let Outcome::Written { bytes, .. } = convert::convert_one(install, &real_settings, &source)
             .unwrap_or_else(|e| panic!("{name}: real conversion failed: {e}"))
         else {
@@ -128,7 +129,8 @@ fn both_previews_are_decodable_pngs_within_the_size_limit() {
     let mut settings = ConversionSettings::default();
     settings.format = OutputFormat::Webp;
 
-    let rendered = render(install, &settings, &source, &scratch, true).expect("preview should work");
+    let rendered =
+        render(install, &settings, &source, &scratch, true).expect("preview should work");
 
     for (label, bytes) in [
         ("source", &rendered.source.png),
@@ -143,7 +145,11 @@ fn both_previews_are_decodable_pngs_within_the_size_limit() {
             "{label} preview is {w}x{h}, larger than the {PREVIEW_MAX_SIDE}px limit"
         );
         // 2000x1500 into a 720 box gives 720x540.
-        assert_eq!((w, h), (720, 540), "{label} preview has unexpected dimensions");
+        assert_eq!(
+            (w, h),
+            (720, 540),
+            "{label} preview has unexpected dimensions"
+        );
     }
 
     // Dimensions of the real images, not the previews.
@@ -177,7 +183,8 @@ fn resizing_is_reflected_in_the_reported_result_dimensions() {
     settings.resize.max_width = 800;
     settings.resize.max_height = 800;
 
-    let rendered = render(install, &settings, &source, &scratch, true).expect("preview should work");
+    let rendered =
+        render(install, &settings, &source, &scratch, true).expect("preview should work");
 
     assert_eq!(rendered.source_dimensions, Some((1600, 1200)));
     assert_eq!(
@@ -291,7 +298,10 @@ fn a_corrupt_input_reports_a_preview_error_rather_than_panicking() {
         .expect_err("a corrupt file cannot be previewed");
 
     assert!(
-        matches!(err, PreviewError::VipsFailed { .. } | PreviewError::NoOutput),
+        matches!(
+            err,
+            PreviewError::VipsFailed { .. } | PreviewError::NoOutput
+        ),
         "unexpected error variant: {err:?}"
     );
     // The message should be the libvips diagnostic, which is actionable.

@@ -280,9 +280,8 @@ fn the_release_binary_carries_version_information() {
     // resource directory, check the strings the resource script puts there;
     // they are stored as UTF-16 in the .rsrc section.
     let bytes = std::fs::read(&exe).expect("read the exe");
-    let utf16_needle = |s: &str| -> Vec<u8> {
-        s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
-    };
+    let utf16_needle =
+        |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect() };
 
     for expected in ["vips-gui", "Batch image conversion with libvips"] {
         let needle = utf16_needle(expected);

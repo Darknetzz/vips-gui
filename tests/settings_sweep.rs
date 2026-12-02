@@ -10,7 +10,7 @@ use std::path::Path;
 
 use vips_gui::settings::{
     AvifOptions, ConversionSettings, JpegOptions, OutputDestination, OutputFormat, PngOptions,
-    SubsampleMode, WebpPreset, WebpOptions,
+    SubsampleMode, WebpOptions, WebpPreset,
 };
 use vips_gui::vips::command;
 use vips_gui::vips::convert::{self, Outcome};
@@ -538,8 +538,8 @@ fn png_is_always_lossless_unless_quantised() {
     palette_settings.png.quality = 40;
     palette_settings.destination = OutputDestination::Directory(dir.path().join("palette"));
 
-    let Outcome::Written { output, .. } =
-        convert::convert_one(install, &palette_settings, &source).expect("palette png should encode")
+    let Outcome::Written { output, .. } = convert::convert_one(install, &palette_settings, &source)
+        .expect("palette png should encode")
     else {
         panic!("expected a written file");
     };
@@ -578,8 +578,9 @@ fn two_settings_profiles_produce_measurably_different_batches() {
         let mut total = 0u64;
         let mut sizes = Vec::new();
         for source in &sources {
-            let Outcome::Written { output, bytes } = convert::convert_one(install, &settings, source)
-                .unwrap_or_else(|e| panic!("{subdir} profile failed: {e}"))
+            let Outcome::Written { output, bytes } =
+                convert::convert_one(install, &settings, source)
+                    .unwrap_or_else(|e| panic!("{subdir} profile failed: {e}"))
             else {
                 panic!("expected a write");
             };

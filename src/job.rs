@@ -694,7 +694,10 @@ mod tests {
         let mut queue = JobQueue::default();
         assert!(!queue.select_next());
         assert!(!queue.select_previous());
-        assert_eq!(queue.selected, None, "must not select a row that is not there");
+        assert_eq!(
+            queue.selected, None,
+            "must not select a row that is not there"
+        );
     }
 
     #[test]
@@ -751,7 +754,11 @@ mod tests {
 
         let labels: std::collections::HashSet<&str> =
             statuses.iter().map(JobStatus::label).collect();
-        assert_eq!(labels.len(), statuses.len(), "labels must be distinguishable");
+        assert_eq!(
+            labels.len(),
+            statuses.len(),
+            "labels must be distinguishable"
+        );
 
         let icons: std::collections::HashSet<&str> = statuses.iter().map(JobStatus::icon).collect();
         assert_eq!(icons.len(), statuses.len(), "icons must be distinguishable");

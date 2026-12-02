@@ -18,7 +18,10 @@ pub fn print_check() -> i32 {
 
     match vips::discovery::discover(None) {
         Ok(install) => {
-            println!("libvips:     {} (minimum required: {MIN_VERSION})", install.version);
+            println!(
+                "libvips:     {} (minimum required: {MIN_VERSION})",
+                install.version
+            );
             println!("executable:  {}", install.exe.display());
             println!("found via:   {}", install.source.describe());
 
