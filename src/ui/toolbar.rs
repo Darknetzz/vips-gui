@@ -23,6 +23,7 @@ pub enum Action {
 pub fn show(
     ui: &mut egui::Ui,
     settings: &mut ConversionSettings,
+    include_subfolders: &mut bool,
     tally: Tally,
     busy: bool,
     convert_blocked_reason: Option<&str>,
@@ -44,7 +45,11 @@ pub fn show(
 
         if ui
             .add_enabled(!busy, egui::Button::new("Add folder"))
-            .on_hover_text("Add every image in a folder, including subfolders")
+            .on_hover_text(if *include_subfolders {
+                "Add every image in a folder, including subfolders"
+            } else {
+                "Add the images directly inside a folder"
+            })
             .clicked()
             && let Some(folder) = rfd::FileDialog::new()
                 .set_title("Add a folder of images")
@@ -52,6 +57,12 @@ pub fn show(
         {
             action = Action::AddPaths(vec![folder]);
         }
+
+        ui.add_enabled(
+            !busy,
+            egui::Checkbox::new(include_subfolders, "Include subfolders"),
+        )
+        .on_hover_text("Also add images in subfolders when adding or dropping a folder");
 
         ui.separator();
 

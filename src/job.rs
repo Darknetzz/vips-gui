@@ -90,6 +90,9 @@ pub struct Job {
     pub status: JobStatus,
     /// Size of the input, read when the job is added. `None` if unreadable.
     pub input_bytes: Option<u64>,
+    /// The path relative to the folder it was found in, when it was added as
+    /// part of a folder. `None` for files added on their own.
+    pub relative: Option<PathBuf>,
 }
 
 impl Job {
@@ -99,7 +102,29 @@ impl Job {
             input,
             status: JobStatus::Queued,
             input_bytes,
+            relative: None,
         }
+    }
+
+    /// A job for a file found while walking `root`.
+    pub fn in_folder(input: PathBuf, root: &Path) -> Self {
+        let relative = input.strip_prefix(root).ok().map(Path::to_path_buf);
+        Self {
+            relative,
+            ..Self::new(input)
+        }
+    }
+
+    /// The folder part of [`Job::relative`] with a trailing separator, e.g.
+    /// `Hotel/avif/` (with the platform separator), or an empty string for a
+    /// file at the top level.
+    pub fn subfolder(&self) -> String {
+        self.relative
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| format!("{}{}", p.display(), std::path::MAIN_SEPARATOR))
+            .unwrap_or_default()
     }
 
     /// The file name for display, falling back to the whole path.
@@ -112,7 +137,7 @@ impl Job {
 }
 
 /// The list of jobs, with duplicate suppression.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct JobQueue {
     jobs: Vec<Job>,
     /// Normalised paths already present, so re-dropping a folder is cheap and
@@ -120,6 +145,19 @@ pub struct JobQueue {
     seen: HashSet<PathBuf>,
     /// Index of the row the user has selected, for the preview panel.
     pub selected: Option<usize>,
+    /// Whether adding a folder also walks its subfolders.
+    pub include_subfolders: bool,
+}
+
+impl Default for JobQueue {
+    fn default() -> Self {
+        Self {
+            jobs: Vec::new(),
+            seen: HashSet::new(),
+            selected: None,
+            include_subfolders: true,
+        }
+    }
 }
 
 impl JobQueue {
@@ -163,21 +201,32 @@ impl JobQueue {
         added
     }
 
-    /// Add one path. Directories are walked recursively.
+    /// Add one path. Directories are walked, recursively when
+    /// [`JobQueue::include_subfolders`] is set.
     fn add_path(&mut self, path: &Path) -> usize {
         if path.is_dir() {
             let mut added = 0;
             // `WalkDir` handles the recursion; `flatten` drops entries we
             // cannot read (permissions, vanished files) rather than aborting
             // the whole drop.
-            for entry in WalkDir::new(path).follow_links(false).into_iter().flatten() {
+            let depth = if self.include_subfolders {
+                usize::MAX
+            } else {
+                1
+            };
+            for entry in WalkDir::new(path)
+                .max_depth(depth)
+                .follow_links(false)
+                .into_iter()
+                .flatten()
+            {
                 if entry.file_type().is_file() && is_supported_input(entry.path()) {
-                    added += usize::from(self.push_unique(entry.path()));
+                    added += usize::from(self.push_unique(entry.path(), Some(path)));
                 }
             }
             added
         } else if path.is_file() && is_supported_input(path) {
-            usize::from(self.push_unique(path))
+            usize::from(self.push_unique(path, None))
         } else {
             // A non-image file or something that vanished. Silently ignored:
             // dropping a folder of mixed content should just work.
@@ -186,13 +235,16 @@ impl JobQueue {
     }
 
     /// Push one file if it is not already queued. Returns true when added.
-    fn push_unique(&mut self, path: &Path) -> bool {
+    fn push_unique(&mut self, path: &Path, root: Option<&Path>) -> bool {
         let key = normalise(path);
         if self.seen.contains(&key) {
             return false;
         }
         self.seen.insert(key);
-        self.jobs.push(Job::new(path.to_path_buf()));
+        self.jobs.push(match root {
+            Some(root) => Job::in_folder(path.to_path_buf(), root),
+            None => Job::new(path.to_path_buf()),
+        });
         true
     }
 
@@ -408,6 +460,50 @@ mod tests {
         let mut names: Vec<String> = queue.jobs().iter().map(|j| j.display_name()).collect();
         names.sort();
         assert_eq!(names, vec!["deep.webp", "inner.png", "top.jpg"]);
+    }
+
+    #[test]
+    fn folder_jobs_remember_their_subfolder() {
+        let dir = tempfile::tempdir().unwrap();
+        make_tree(
+            dir.path(),
+            &["top.jpg", "sub/deeper/deep.webp", "loose.png"],
+        );
+
+        let mut queue = JobQueue::default();
+        queue.add_paths([dir.path().join("loose.png")]);
+        queue.add_paths([dir.path()]);
+
+        let sep = std::path::MAIN_SEPARATOR;
+        let mut found: Vec<(String, String)> = queue
+            .jobs()
+            .iter()
+            .map(|j| (j.subfolder(), j.display_name()))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                (String::new(), "loose.png".to_owned()),
+                (String::new(), "top.jpg".to_owned()),
+                (format!("sub{sep}deeper{sep}"), "deep.webp".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_subfolders_only_the_top_level_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        make_tree(dir.path(), &["top.jpg", "sub/inner.png"]);
+
+        let mut queue = JobQueue::default();
+        queue.include_subfolders = false;
+        assert_eq!(queue.add_paths([dir.path()]), 1);
+        assert_eq!(queue.jobs()[0].display_name(), "top.jpg");
+
+        // Turning it back on picks up the rest without duplicating.
+        queue.include_subfolders = true;
+        assert_eq!(queue.add_paths([dir.path()]), 1);
     }
 
     #[test]

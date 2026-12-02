@@ -75,12 +75,29 @@ pub fn show(ui: &mut egui::Ui, queue: &JobQueue, busy: bool) -> Action {
 
                                     // File name takes the slack, so the
                                     // controls on the right stay put.
-                                    ui.add(
-                                        egui::Label::new(job.display_name())
-                                            .truncate()
-                                            .selectable(false),
-                                    )
-                                    .on_hover_text(job.input.display().to_string());
+                                    // A dimmed subfolder prefix shows where
+                                    // a file came from when a folder was
+                                    // added, without drowning the name.
+                                    let mut text = egui::text::LayoutJob::default();
+                                    let font = egui::TextStyle::Body.resolve(ui.style());
+                                    let subfolder = job.subfolder();
+                                    if !subfolder.is_empty() {
+                                        text.append(
+                                            &subfolder,
+                                            0.0,
+                                            egui::TextFormat::simple(
+                                                font.clone(),
+                                                ui.visuals().weak_text_color(),
+                                            ),
+                                        );
+                                    }
+                                    text.append(
+                                        &job.display_name(),
+                                        0.0,
+                                        egui::TextFormat::simple(font, ui.visuals().text_color()),
+                                    );
+                                    ui.add(egui::Label::new(text).truncate().selectable(false))
+                                        .on_hover_text(job.input.display().to_string());
 
                                     // Right-aligned metadata and controls.
                                     ui.with_layout(

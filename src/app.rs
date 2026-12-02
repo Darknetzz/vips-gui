@@ -96,11 +96,19 @@ impl App {
             .unwrap_or_default();
         let performance = performance.sanitised();
 
+        let mut queue = JobQueue::default();
+        if let Some(include) = cc
+            .storage
+            .and_then(|storage| eframe::get_value(storage, Self::SUBFOLDERS_KEY))
+        {
+            queue.include_subfolders = include;
+        }
+
         let mut app = Self {
             vips: VipsState::Unavailable(Box::new(DiscoveryError::NotFound)),
             vips_override,
             settings,
-            queue: JobQueue::default(),
+            queue,
             notice: None,
             performance,
             runner: None,
@@ -149,6 +157,8 @@ impl App {
     const SETTINGS_KEY: &'static str = "settings";
     /// Storage key for the parallelism settings.
     const PERFORMANCE_KEY: &'static str = "performance";
+    /// Storage key for the "Include subfolders" toggle.
+    const SUBFOLDERS_KEY: &'static str = "include_subfolders";
 
     /// Attempt discovery and record the outcome.
     fn run_discovery(&mut self) {
@@ -214,8 +224,14 @@ impl App {
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 let blocked = self.convert_blocked_reason(install);
-                let toolbar_action =
-                    ui::toolbar::show(ui, &mut self.settings, tally, busy, blocked.as_deref());
+                let toolbar_action = ui::toolbar::show(
+                    ui,
+                    &mut self.settings,
+                    &mut self.queue.include_subfolders,
+                    tally,
+                    busy,
+                    blocked.as_deref(),
+                );
                 self.apply_toolbar_action(toolbar_action, install, ui.ctx());
 
                 // A transient status line, so actions have visible consequences.
@@ -765,6 +781,11 @@ impl eframe::App for App {
         eframe::set_value(storage, Self::OVERRIDE_KEY, &self.vips_override);
         eframe::set_value(storage, Self::SETTINGS_KEY, &self.settings);
         eframe::set_value(storage, Self::PERFORMANCE_KEY, &self.performance);
+        eframe::set_value(
+            storage,
+            Self::SUBFOLDERS_KEY,
+            &self.queue.include_subfolders,
+        );
     }
 }
 
