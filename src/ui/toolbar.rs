@@ -114,6 +114,8 @@ pub fn show(
                 response.on_disabled_hover_text(reason)
             } else if tally.total() == 0 {
                 response.on_disabled_hover_text("Add some images first")
+            } else if tally.queued == 0 && tally.filtered > 0 {
+                response.on_disabled_hover_text("Every remaining file is filtered out")
             } else {
                 response.on_disabled_hover_text("Nothing left to convert")
             };
